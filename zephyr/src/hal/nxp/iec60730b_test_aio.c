@@ -29,22 +29,19 @@ LOG_MODULE_REGISTER(test_aio, CONFIG_IEC60730B_TEST_AIO_LOG_LEVEL);
  * CONFIG_ADC_MCUX_12B1MSPS_SAR  RT1050,RT1060
  * CONFIG_ADC_MCUX_ADC12         KE17Z512,KE1xZ,KE1xF
  * CONFIG_ADC_MCUX_ADC16         mcxc242,mcxc444,mcxe247,KV11,K32L2x,K22F
- * CONFIG_ADC_MCUX_GAU           RW612
+ * CONFIG_ADC_MCUX_GAU           RW612 (Not supported by the bare-metal library)
  * CONFIG_ADC_MCUX_LPADC         LPC55S36,mcxaxx6,mcxa15x,RT1170
  * CONFIG_ADC_MCUX_SAR_ADC       iMX93,mcxe31b
  */
 
+/* The conversion is polled, bound the wait so a stalled ADC cannot hang the test.
+ * Must exceed the conversion time, a limit that expires early fails a healthy channel.
+ */
+#define AIO_POLL_LIMIT 10000U
+
 #ifdef CONFIG_ADC_MCUX_LPADC
 
 #include <fsl_lpadc.h>
-
-/*
- * Mirror of struct mcux_lpadc_config from zephyr/drivers/adc/adc_mcux_lpadc.c.
- * Only the first member, the peripheral base address, is needed.
- */
-struct iec60730b_lpadc_config {
-	ADC_Type *base;
-};
 
 /* Software trigger 0, the only trigger this test uses. */
 #define AIO_LPADC_TRIGGER0      0U
@@ -53,37 +50,61 @@ struct iec60730b_lpadc_config {
 /* Bit 5 of the devicetree input number selects the B side of the channel pair. */
 #define AIO_LPADC_SIDE_B 0x20U
 
-/* The conversion is polled, bound the wait so a stalled ADC cannot hang the test.
- * Must exceed the conversion time, a limit that expires early fails a healthy channel.
+/* The only interrupt the Zephyr driver arms. kLPADC_FIFOWatermarkInterruptEnable, used on
+ * single FIFO parts, is a deprecated alias of this same enumerator.
  */
-#define AIO_LPADC_POLL_LIMIT 10000U
+#define AIO_LPADC_DRIVER_IE kLPADC_FIFO0WatermarkInterruptEnable
+
+/* The LPADC takes the input select from its own devicetree property. */
+#define AIO_CHANNEL_INPUT(ch) ((ch)->spec.channel_cfg.input_positive)
 
 #endif /* CONFIG_ADC_MCUX_LPADC */
+
+#ifdef CONFIG_ADC_MCUX_ADC12
+
+#include <fsl_adc12.h>
+
+/* The Zephyr driver only ever converts through channel group 0. */
+#define AIO_ADC12_CHANNEL_GROUP 0U
+
+/* ADCH all ones leaves the module idle: no conversion is started and COCO stays clear. */
+#define AIO_ADC12_CHANNEL_IDLE (ADC_SC1_ADCH_MASK >> ADC_SC1_ADCH_SHIFT)
+
+/* The ADC12 driver takes the channel identifier straight as SC1[ADCH]. */
+#define AIO_CHANNEL_INPUT(ch) ((ch)->spec.channel_id)
+
+#endif /* CONFIG_ADC_MCUX_ADC12 */
 
 /*******************************************************************************
  * Functions
  ******************************************************************************/
-int iec60730b_test_aio(const struct iec60730b_adc_channel *channel)
-{
-#ifndef CONFIG_ADC_MCUX_LPADC
-	/* Only the LPADC is mapped to the certified FS_AIO_ conversion routines. */
-	ARG_UNUSED(channel);
+#if defined(CONFIG_ADC_MCUX_LPADC) || defined(CONFIG_ADC_MCUX_ADC12)
+/*
+ * Mirror of struct mcux_lpadc_config and struct mcux_adc12_config from
+ * zephyr/drivers/adc/. Both start with the peripheral base address, which is all
+ * this test needs.
+ */
+struct iec60730b_adc_config {
+	ADC_Type *base;
+};
 
-	return IEC60730B_TEST_NOT_SUPPORTED;
-#else
-	const struct iec60730b_lpadc_config *cfg = channel->spec.dev->config;
+/*
+ * Runs one conversion through the certified FS_AIO_ routines and stores the raw
+ * result. The channel must already have been set up.
+ */
+static int iec60730b_test_aio_convert(const struct iec60730b_adc_channel *channel, uint32_t *raw)
+{
+	const struct iec60730b_adc_config *cfg = channel->spec.dev->config;
 	ADC_Type *base = cfg->base;
-	const uint8_t input = channel->spec.channel_cfg.input_positive;
+	const uint8_t input = AIO_CHANNEL_INPUT(channel);
+	uint32_t poll = AIO_POLL_LIMIT;
+	unsigned int key;
+	bool triggered;
+#if defined(CONFIG_ADC_MCUX_LPADC)
 	const uint32_t cmd_index = (uint32_t)channel->spec.channel_id + 1U;
 	/* Command buffer number, 1 based, 0 would disable the trigger. */
 	const uint8_t cmd = (uint8_t)cmd_index;
-	uint32_t poll = AIO_LPADC_POLL_LIMIT;
-	FS_RESULT adc_test_state = FS_AIO_SCAN_COMPLETE;
 	lpadc_conv_trigger_config_t trigger_config;
-	fs_aio_limits_t limits = {
-		.low = channel->limit_low,
-		.high = channel->limit_high,
-	};
 	fs_aio_test_a1_t aio = {
 		.AdcChannel = input & ADC_CMDL_ADCH_MASK,
 		.SideSelect = (input & AIO_LPADC_SIDE_B) ? 1U : 0U,
@@ -91,27 +112,9 @@ int iec60730b_test_aio(const struct iec60730b_adc_channel *channel)
 		.softwareTriggerEvent = AIO_LPADC_TRIGGER0_MASK,
 		.state = FS_AIO_INIT,
 	};
-	FS_RESULT limit_ret;
-	int32_t measured_mv;
-	unsigned int key;
-	uint32_t ie;
-	bool triggered;
-	int err;
-
-	/* Check if the ADC device is ready */
-	if (!adc_is_ready_dt(&channel->spec)) {
-		return IEC60730B_TEST_NOT_SUPPORTED;
-	}
 
 	/* The trigger command ID is one-based and must address a real command buffer. */
 	if (cmd_index > ADC_CMD_COUNT) {
-		return IEC60730B_TEST_NOT_SUPPORTED;
-	}
-
-	/* FS_AIO_ReadResult_A1() shifts RESFIFO right by three, so RawResult is always the
-	 * 12 bit value of a single ended standard mode conversion.
-	 */
-	if (channel->spec.resolution != 12U) {
 		return IEC60730B_TEST_NOT_SUPPORTED;
 	}
 
@@ -129,12 +132,6 @@ int iec60730b_test_aio(const struct iec60730b_adc_channel *channel)
 	}
 #endif
 
-	err = adc_channel_setup_dt(&channel->spec);
-	if (err < 0) {
-		/* Could not setup channel */
-		return IEC60730B_TEST_AIO_ERROR;
-	}
-
 	LPADC_GetDefaultConvTriggerConfig(&trigger_config);
 	trigger_config.targetCommandId = cmd;
 
@@ -145,9 +142,8 @@ int iec60730b_test_aio(const struct iec60730b_adc_channel *channel)
 	 * poll to keep the critical section short and interrupt latency low.
 	 */
 	key = irq_lock();
-	/* Mask whatever the Zephyr driver enabled, it is restored after the conversion. */
-	ie = base->IE;
-	LPADC_DisableInterrupts(base, ie);
+	/* Masked for the conversion, the driver ISR has no buffer outside adc_read_dt(). */
+	LPADC_DisableInterrupts(base, AIO_LPADC_DRIVER_IE);
 
 	/* Points software trigger 0 at the command buffer, TCTRL[0].TCMD = cmd. */
 	LPADC_SetConvTriggerConfig(base, AIO_LPADC_TRIGGER0, &trigger_config);
@@ -172,33 +168,111 @@ int iec60730b_test_aio(const struct iec60730b_adc_channel *channel)
 		/* Drop a conversion that is still in flight: once the interrupts below are
 		 * restored, its result would reach the driver ISR, which has no buffer on this
 		 * path, and would also be consumed as the first sample of the next adc_read_dt().
+		 * Same disable, reset, enable sequence the driver uses to abort a read.
 		 */
-		const uint32_t ctrl = base->CTRL;
-
 		LPADC_Enable(base, false);
 #if (defined(FSL_FEATURE_LPADC_FIFO_COUNT) && (FSL_FEATURE_LPADC_FIFO_COUNT == 2U))
 		LPADC_DoResetFIFO0(base);
 #else
 		LPADC_DoResetFIFO(base);
 #endif
-		/* Ends the reset pulse and restores the previous enable state. */
-		base->CTRL = ctrl;
+		LPADC_Enable(base, true);
 	}
 
 	key = irq_lock();
-	LPADC_EnableInterrupts(base, ie);
+	LPADC_EnableInterrupts(base, AIO_LPADC_DRIVER_IE);
 	irq_unlock(key);
+#else /* CONFIG_ADC_MCUX_ADC12 */
+	fs_aio_test_a23468_t aio = {
+		.AdcChannel = input,
+		.state = FS_AIO_INIT,
+	};
+	const adc12_channel_config_t idle_config = {
+		.channelNumber = AIO_ADC12_CHANNEL_IDLE,
+		.enableInterruptOnConversionCompleted = false,
+	};
+
+	if (input > (ADC_SC1_ADCH_MASK >> ADC_SC1_ADCH_SHIFT)) {
+		return IEC60730B_TEST_NOT_SUPPORTED;
+	}
+
+	/* Every SC1A write starts a conversion and FS_AIO_InputSet_A8() preserves the rest of
+	 * the register, so park the module idle with AIEN cleared first: the driver interrupt
+	 * would otherwise store this result through a buffer pointer that is only valid for the
+	 * duration of an adc_read_dt() call.
+	 */
+	key = irq_lock();
+	ADC12_SetChannelConfig(base, AIO_ADC12_CHANNEL_GROUP, &idle_config);
+	triggered = (FS_AIO_InputSet_A8(&aio, (fs_aio_a8_t *)base) == FS_AIO_PROGRESS);
+	irq_unlock(key);
+
+	/* ReadResult_A8() completes once SC1A[COCO] is set, so keep calling it until then.
+	 * Reading RA clears COCO.
+	 */
+	if (triggered) {
+		while ((FS_AIO_ReadResult_A8(&aio, (fs_aio_a8_t *)base) != FS_AIO_SCAN_COMPLETE) &&
+		       (poll-- != 0U)) {
+		}
+	}
+#endif /* CONFIG_ADC_MCUX_LPADC */
 
 	if (aio.state != FS_AIO_SCAN_COMPLETE) {
 		/* Could not read channel */
 		return IEC60730B_TEST_AIO_ERROR;
 	}
 
-	/* Convert the raw result to millivolts, applying the configured channel gain
-	 * and the differential resolution adjustment.
-	 */
+	*raw = aio.RawResult;
 
-	measured_mv = (int32_t)aio.RawResult;
+	return IEC60730B_TEST_OK;
+}
+#endif /* CONFIG_ADC_MCUX_LPADC || CONFIG_ADC_MCUX_ADC12 */
+
+int iec60730b_test_aio(const struct iec60730b_adc_channel *channel)
+{
+#if !defined(CONFIG_ADC_MCUX_LPADC) && !defined(CONFIG_ADC_MCUX_ADC12)
+	/* Only these ADCs are mapped to the certified FS_AIO_ conversion routines. */
+	ARG_UNUSED(channel);
+
+	return IEC60730B_TEST_NOT_SUPPORTED;
+#else
+	const uint8_t input = AIO_CHANNEL_INPUT(channel);
+	FS_RESULT adc_test_state = FS_AIO_SCAN_COMPLETE;
+	fs_aio_limits_t limits = {
+		.low = channel->limit_low,
+		.high = channel->limit_high,
+	};
+	FS_RESULT limit_ret;
+	int32_t measured_mv;
+	uint32_t raw;
+	int err;
+
+	/* Check if the ADC device is ready */
+	if (!adc_is_ready_dt(&channel->spec)) {
+		return IEC60730B_TEST_NOT_SUPPORTED;
+	}
+
+	/* Both certified routines yield a plain 12 bit single ended sample: the LPADC one
+	 * shifts RESFIFO right by three, and the ADC12 conversion runs at the CFG1[MODE] its
+	 * driver installs at init because only adc_read_dt() reprograms it. Meanwhile
+	 * adc_raw_to_millivolts_dt() scales by the devicetree resolution.
+	 */
+	if (channel->spec.resolution != 12U) {
+		return IEC60730B_TEST_NOT_SUPPORTED;
+	}
+
+	err = adc_channel_setup_dt(&channel->spec);
+	if (err < 0) {
+		/* Could not setup channel */
+		return IEC60730B_TEST_AIO_ERROR;
+	}
+
+	err = iec60730b_test_aio_convert(channel, &raw);
+	if (err != IEC60730B_TEST_OK) {
+		return err;
+	}
+
+	/* Convert the raw result to millivolts, applying the configured channel gain. */
+	measured_mv = (int32_t)raw;
 
 	err = adc_raw_to_millivolts_dt(&channel->spec, &measured_mv);
 	if (err < 0) {
@@ -206,8 +280,8 @@ int iec60730b_test_aio(const struct iec60730b_adc_channel *channel)
 		return IEC60730B_TEST_AIO_ERROR;
 	}
 
-	LOG_DBG("input %u raw %u measured %d mV, limits %u..%u", input, aio.RawResult,
-		measured_mv, limits.low, limits.high);
+	LOG_DBG("input %u raw %u measured %d mV, limits %u..%u", input, raw, measured_mv,
+		limits.low, limits.high);
 
 	/* Limits and the measured value are both in mV; the limit check is unit agnostic. */
 	limit_ret = FS_AIO_LimitCheck((uint32_t)measured_mv, &limits, &adc_test_state);
@@ -218,6 +292,6 @@ int iec60730b_test_aio(const struct iec60730b_adc_channel *channel)
 		return IEC60730B_TEST_AIO_ERROR;
 	}
 	return IEC60730B_TEST_OK;
-#endif /* CONFIG_ADC_MCUX_LPADC */
+#endif /* !CONFIG_ADC_MCUX_LPADC && !CONFIG_ADC_MCUX_ADC12 */
 }
 #endif /* CONFIG_IEC60730B_TEST_AIO */

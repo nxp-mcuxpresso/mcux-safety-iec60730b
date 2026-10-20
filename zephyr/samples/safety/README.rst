@@ -52,9 +52,12 @@ The following boards are supported out of the box with device-tree overlays:
 * ``frdm_mcxa266``
 * ``frdm_mcxa344``
 * ``frdm_mcxc444``
+* ``frdm_mcxe247``
 * ``frdm_mcxn236``
 * ``frdm_mcxn947/mcxn947/cpu0``
 * ``frdm_mcxw23``
+* ``frdm_mcxw71``
+* ``frdm_mcxw72``
 * ``frdm_rw612``
 * ``lpcxpresso55s06``
 * ``lpcxpresso55s16``

@@ -24,30 +24,12 @@ if(CONFIG_IEC60730B_HAL_ZEPHYR)
     zephyr_library_sources_ifdef(CONFIG_IEC60730B_TEST_WDOG iec60730b_test_wdog.c)
     zephyr_library_sources_ifdef(CONFIG_IEC60730B_TEST_CLOCK iec60730b_test_clock.c)
 
-    # On boards where zephyr,sram is external volatile memory (SDRAM, HyperRAM)
-    # the memory controller is re-initialised on every reset, destroying
-    # all RAM contents — including __noinit variables. This defeats the purpose
-    # of iec60730b_test_wdog_counter_ticks which must survive a watchdog reset.
-    #
-    # CONFIG_IEC60730B_TEST_WDOG_DTCM_NOINIT (set in the per-board .conf) relocates
-    # iec60730b_test_wdog.c noinit data to DTCM_NOINIT (on-chip Data TCM),
-    # which retains its contents across watchdog resets.
-    # See CONFIG_IEC60730B_TEST_WDOG_DTCM_NOINIT in src/hal/zephyr/Kconfig for details.
-    if(CONFIG_IEC60730B_TEST_WDOG_DTCM_NOINIT)
+    # Keep the watchdog tick counter in a region retained across the watchdog
+    # reset.
+    if(CONFIG_IEC60730B_TEST_WDOG_NOINIT_RELOCATE)
         zephyr_code_relocate(
             FILES ${CMAKE_CURRENT_SOURCE_DIR}/iec60730b_test_wdog.c
-            LOCATION DTCM_NOINIT)
-    endif()
-
-    # On SoCs whose zephyr,sram bank is scrubbed by the boot ROM on every reset
-    # (e.g. secure LPC55xx), __noinit variables do not survive a watchdog reset.
-    # CONFIG_IEC60730B_TEST_WDOG_SRAMX_NOINIT relocates iec60730b_test_wdog.c
-    # noinit data to the separate on-chip SRAMX bank, which is retained across
-    # resets. See CONFIG_IEC60730B_TEST_WDOG_SRAMX_NOINIT in src/hal/zephyr/Kconfig.
-    if(CONFIG_IEC60730B_TEST_WDOG_SRAMX_NOINIT)
-        zephyr_code_relocate(
-            FILES ${CMAKE_CURRENT_SOURCE_DIR}/iec60730b_test_wdog.c
-            LOCATION SRAMX_NOINIT)
+            LOCATION ${CONFIG_IEC60730B_TEST_WDOG_NOINIT_REGION}_NOINIT)
     endif()
 
 endif()

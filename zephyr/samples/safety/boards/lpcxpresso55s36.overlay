@@ -3,12 +3,62 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/adc/mcux-lpadc.h>
+
 / {
 	aliases {
 		test-counter = &ctimer0;
 	};
+
+	zephyr,user {
+		/*
+		 * Channels tested by the safety AIO test, all internal:
+		 * 0 = CH5B ground, 1 = CH5A VREFO (~1000 mV, VREF default output).
+		 */
+		io-channels = <&adc0 0>, <&adc0 1>;
+
+		/* Voltage expected on each channel, index-aligned with io-channels. */
+		safety-expected-mv = <0>, <1000>;
+	};
 };
 
-&ctimer0 {
-	status = "okay";
+/* Boot ROM overwrites SRAMX and low SRAM0; SRAM4 is retained for the watchdog test */
+&sram0 {
+	reg = <0x20000000 DT_SIZE_K(96)>;
+};
+
+&sram4 {
+	compatible = "zephyr,memory-region", "mmio-sram";
+	zephyr,memory-region = "SRAM4";
+};
+
+&adc0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* VDDA reference, so VREFO can be measured against an independent source. */
+	voltage-ref = <2>;
+
+	/* Internal ground. */
+	channel@0 {
+		reg = <0>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_EXTERNAL0";
+		zephyr,vref-mv = <3300>;
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+		zephyr,input-positive = <MCUX_LPADC_CH5B>;
+	};
+
+	/* ADC0 CH5A is internally connected to VREFO. */
+	channel@1 {
+		reg = <1>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_EXTERNAL0";
+		zephyr,vref-mv = <3300>;
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+		zephyr,input-positive = <MCUX_LPADC_CH5A>;
+	};
 };

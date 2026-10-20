@@ -82,8 +82,8 @@ int iec60730b_test_aio(const struct iec60730b_adc_channel *channel)
 		return IEC60730B_TEST_AIO_ERROR;
 	}
 
-	LOG_DBG("input %u raw %d measured %d mV, limits %u..%u",
-		channel->spec.channel_cfg.input_positive, raw, measured_mv, channel->limit_low,
+	LOG_DBG("channel %u raw %d measured %d mV, limits %u..%u",
+		channel->spec.channel_cfg.channel_id, raw, measured_mv, channel->limit_low,
 		channel->limit_high);
 
 	/* Check if the measured voltage is within the allowed [low, high] limits
@@ -91,8 +91,8 @@ int iec60730b_test_aio(const struct iec60730b_adc_channel *channel)
 	 */
 	if ((measured_mv < (int32_t)channel->limit_low) ||
 	    (measured_mv > (int32_t)channel->limit_high)) {
-		LOG_ERR("input %u measured %d mV outside %u..%u",
-			channel->spec.channel_cfg.input_positive, measured_mv, channel->limit_low,
+		LOG_ERR("channel %u measured %d mV outside %u..%u",
+			channel->spec.channel_cfg.channel_id, measured_mv, channel->limit_low,
 			channel->limit_high);
 		return IEC60730B_TEST_AIO_ERROR;
 	}

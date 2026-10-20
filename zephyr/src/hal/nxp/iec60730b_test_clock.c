@@ -7,6 +7,7 @@
 #include <iec60730b.h>
 #include <iec60730b_core.h>
 #include <zephyr/drivers/counter.h>
+#include <string.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(test_clock, CONFIG_IEC60730B_TEST_CLOCK_LOG_LEVEL);
@@ -16,6 +17,10 @@ LOG_MODULE_REGISTER(test_clock, CONFIG_IEC60730B_TEST_CLOCK_LOG_LEVEL);
  */
 
 #ifdef CONFIG_IEC60730B_TEST_CLOCK
+
+/* True if dev is an okay instance of the given DT compatible */
+#define DEV_NAME_IS_NODE(node, dev) || (strcmp((dev)->name, DEVICE_DT_NAME(node)) == 0)
+#define DEV_HAS_COMPAT(dev, compat) (false DT_FOREACH_STATUS_OKAY_VARGS(compat, DEV_NAME_IS_NODE, dev))
 
 /* Zephyr counter driver configuration */
 #ifdef CONFIG_COUNTER_MCUX_LPTMR
@@ -133,17 +138,17 @@ int iec60730b_test_clock_init(const struct device *counter, uint32_t timer_perio
 
 	/* Initialize the base pointer for the hardware counter peripheral */
 #ifdef CONFIG_COUNTER_MCUX_LPTMR
-	if (strstr(counter->name, "lptmr") != NULL) {
+	if (DEV_HAS_COMPAT(counter, nxp_lptmr)) {
 		lptmr_base = ((struct mcux_lptmr_config *)counter->config)->base;
 	} else
 #endif
 #ifdef CONFIG_COUNTER_MCUX_GPT
-		if (strstr(counter->name, "gpt") != NULL) {
+		if (DEV_HAS_COMPAT(counter, nxp_imx_gpt)) {
 		gpt_base = (void *)DEVICE_MMIO_NAMED_GET(counter, gpt_mmio);
 	} else
 #endif
 #ifdef CONFIG_COUNTER_MCUX_CTIMER
-		if (strstr(counter->name, "ctimer") != NULL) {
+		if (DEV_HAS_COMPAT(counter, nxp_lpc_ctimer)) {
 		ctimer_base = ((struct mcux_lpc_ctimer_config *)counter->config)->base;
 	} else
 #endif

@@ -1,0 +1,67 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2026 NXP
+ * SPDX-License-Identifier: Apache-2.0
+ */
+/ {
+	aliases {
+		test-counter = &lptmr0;
+	};
+
+	zephyr,user {
+		/*
+		 * Channels tested by the safety AIO test:
+		 * 27 = internal bandgap (~1 V), 29 = VREFSH (~3300 mV),
+		 * 30 = VREFSL (~0 V).
+		 */
+		io-channels = <&adc0 27>, <&adc0 29>, <&adc0 30>;
+
+		/* Voltage expected on each channel, index-aligned with io-channels. */
+		safety-expected-mv = <1000>, <3300>, <0>;
+	};
+};
+
+&lptmr0 {
+	status = "okay";
+};
+
+/*
+ * The ADC12 driver takes the channel identifier directly as the SC1[ADCH] input
+ * select value, so each channel node reg is the ADCH encoding of the input.
+ * It only accepts ADC_GAIN_1, ADC_REF_INTERNAL and the default acquisition time,
+ * and the internal reference is the vref-mv of the adc0 node.
+ */
+&adc0 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* adc channel internal Band Gap voltage: Internal bandgap (~1 V). */
+	channel_adc_bg: channel@1b {
+		reg = <27>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,vref-mv = <3300>;
+		zephyr,acquisition-time = <0>;
+		zephyr,resolution = <12>;
+	};
+
+	/* adc channel internal Voltage High: VREFSH (high reference ~3300 mV) */
+	channel_adc_vh: channel@1d {
+		reg = <29>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,vref-mv = <3300>;
+		zephyr,acquisition-time = <0>;
+		zephyr,resolution = <12>;
+	};
+
+	/* adc channel internal Voltage Low: VREFSL (low reference ~0 V) */
+	channel_adc_vl: channel@1e {
+		reg = <30>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,vref-mv = <3300>;
+		zephyr,acquisition-time = <0>;
+		zephyr,resolution = <12>;
+	};
+};

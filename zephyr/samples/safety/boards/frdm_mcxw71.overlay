@@ -1,0 +1,68 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2026 NXP
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/adc/mcux-lpadc.h>
+
+/ {
+	aliases {
+		/* lptmr0 is zephyr,system-timer, so the counter driver does not instantiate it */
+		test-counter = &lptmr1;
+	};
+
+	zephyr,user {
+		/*
+		 * Channels tested by the safety AIO test:
+		 * 0 = internal ground (0 V), 1 = VREFO (~1 V).
+		 */
+		io-channels = <&adc0 0>, <&adc0 1>;
+
+		/* Voltage expected on each channel, index-aligned with io-channels. */
+		safety-expected-mv = <0>, <1000>;
+	};
+};
+
+&adc0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* Overrides the SoC default <1> (VREFO), which CH23A below measures. <0> = VDD_ANA. */
+	voltage-ref = <0>;
+
+	/* ADC0 CH20A internal ground. */
+	channel_adc_gnd: channel@0 {
+		reg = <0>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_EXTERNAL0";
+		zephyr,vref-mv = <3300>;
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+		zephyr,input-positive = <MCUX_LPADC_CH20A>;
+	};
+
+	/* ADC0 CH23A is VREFO, left at its 1.0 V init trim (EXTERNAL0 skips set_voltage). */
+	channel_adc_ref: channel@1 {
+		reg = <1>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_EXTERNAL0";
+		zephyr,vref-mv = <3300>;
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+		zephyr,input-positive = <MCUX_LPADC_CH23A>;
+	};
+};
+
+/* SoC reset hook zeroes STCM banks 0-2 and 5 on every reset; bank 4 is retained for the wdog test */
+&stcm0 {
+	reg = <0x0 DT_SIZE_K(96)>;
+};
+
+&stcm {
+	stcm4: system_memory@18000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x18000 DT_SIZE_K(8)>;
+		zephyr,memory-region = "STCM4";
+	};
+};

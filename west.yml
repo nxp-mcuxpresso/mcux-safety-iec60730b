@@ -1,4 +1,4 @@
-# Copyright 2025 NXP
+# Copyright 2025-2026 NXP
 #
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -27,8 +27,16 @@ manifest:
   projects:
     - name: zephyr
       remote: zephyrproject-rtos
-      revision: 3853d52ce4365a810cd904f8547e38399d79bd1c
+      # This is a pinned Zephyr revision, but using it (or this manifest at all)
+      # is not mandatory. It only marks the latest Zephyr version tested with the
+      # module without any known issues. Users are free to point this at main or
+      # whichever Zephyr version best suits their needs.
+      revision: 3c2ddbdfd9c1ea71c76214b6dfe38bdffb199e30
       import:
+        # Import Zephyr's own manifest but restrict it to the few projects the
+        # module actually needs, so a freestanding workspace stays minimal.
+        # Extend this allowlist when adding support for
+        # boards that depend on additional HAL projects.
         name-allowlist:
           - cmsis_6      # required by the ARM port for Cortex-M
           - hal_nxp      # required by NXP boards

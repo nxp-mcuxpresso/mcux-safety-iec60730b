@@ -149,8 +149,19 @@ static const struct device *test_reference_counter = DEVICE_DT_GET_OR_NULL(DT_AL
 #ifdef CONFIG_IEC60730B_TEST_AIO
 #if DT_NODE_EXISTS(DT_PATH(zephyr_user)) && DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
 
+/* A safety-expected-mv holding a single cell is inferred as a plain int by the
+ * devicetree scripts, which generate no per index macros for it. Boards that
+ * describe exactly one channel therefore read the property directly.
+ */
+#define SAFETY_AIO_EXPECTED_MV_IS_ARRAY(node_id) DT_PROP_HAS_IDX(node_id, safety_expected_mv, 0)
+
+/* Number of entries in safety-expected-mv. */
+#define SAFETY_AIO_EXPECTED_MV_LEN(node_id)                                                        \
+	COND_CODE_1(SAFETY_AIO_EXPECTED_MV_IS_ARRAY(node_id),                                      \
+		    (DT_PROP_LEN(node_id, safety_expected_mv)), (1))
+
 /* The expected voltage array must stay index-aligned with io-channels. */
-BUILD_ASSERT(DT_PROP_LEN(DT_PATH(zephyr_user), safety_expected_mv) ==
+BUILD_ASSERT(SAFETY_AIO_EXPECTED_MV_LEN(DT_PATH(zephyr_user)) ==
 	     DT_PROP_LEN(DT_PATH(zephyr_user), io_channels));
 
 /* Allowed deviation in percent of the channel reference voltage. */
@@ -162,7 +173,10 @@ BUILD_ASSERT(DT_PROP_LEN(DT_PATH(zephyr_user), safety_expected_mv) ==
 			    DT_IO_CHANNELS_INPUT_BY_IDX(node_id, idx))
 
 /* Voltage expected on the channel, from the application property on the zephyr,user node. */
-#define SAFETY_AIO_EXPECTED_MV(node_id, idx) DT_PROP_BY_IDX(node_id, safety_expected_mv, idx)
+#define SAFETY_AIO_EXPECTED_MV(node_id, idx)                                                       \
+	COND_CODE_1(SAFETY_AIO_EXPECTED_MV_IS_ARRAY(node_id),                                      \
+		    (DT_PROP_BY_IDX(node_id, safety_expected_mv, idx)),                            \
+		    (DT_PROP(node_id, safety_expected_mv)))
 
 /* Channel reference voltage zephyr,vref-mv. */
 #define SAFETY_AIO_VREF_MV(node_id, idx)                                                           \

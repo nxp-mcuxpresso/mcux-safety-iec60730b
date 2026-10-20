@@ -1,30 +1,27 @@
 # Copyright 2026 NXP
 # SPDX-License-Identifier: Apache-2.0
 
-config IEC60730B_TEST_WDOG_DTCM_NOINIT
-    bool "Place watchdog counter variable in DTCM noinit section"
+config IEC60730B_TEST_WDOG_NOINIT_REGION
+    string "Memory region for the watchdog counter noinit data"
     depends on IEC60730B_TEST_WDOG
-    select CODE_DATA_RELOCATION
-    default y if (NXP_IMX_EXTERNAL_SDRAM || NXP_IMX_EXTERNAL_HYPERRAM) && DT_HAS_NXP_IMX_DTCM_ENABLED
+    default "DTCM" if (NXP_IMX_EXTERNAL_SDRAM || NXP_IMX_EXTERNAL_HYPERRAM) && DT_HAS_NXP_IMX_DTCM_ENABLED
+    default "SRAMX" if SOC_SERIES_LPC55XXX && !SOC_LPC55S36
+    default ""
     help
-      On boards where zephyr,sram is external volatile memory (SDRAM,
-      HyperRAM, PSRAM), the memory controller is re-initialised on every
-      reset, destroying all RAM contents — including __noinit variables.
-      This defeats the watchdog test's cross-reset counter persistence.
-      When enabled, noinit data is relocated to
-      DTCM_NOINIT (on-chip Data TCM), which retains
-      its contents across watchdog-triggered resets.
+      The watchdog test keeps its tick counter in a __noinit variable that
+      must survive the watchdog reset. When zephyr,sram does not retain
+      its contents across reset (external SDRAM/HyperRAM re-initialised by
+      the memory controller, or on-chip SRAM scrubbed by the boot ROM),
+      set this to the name of a zephyr,memory-region that is retained and
+      not used by the boot ROM. The noinit data of the watchdog test is then
+      relocated to <region>_NOINIT. Empty keeps it in zephyr,sram.
+      Defaults: "DTCM" on i.MX boards running from external RAM, "SRAMX"
+      on LPC55xx. LPC55S36 has no default: its boot ROM overwrites SRAMX
+      and the low part of SRAM0, so the board must expose another retained
+      region (e.g. SRAM4).
 
-config IEC60730B_TEST_WDOG_SRAMX_NOINIT
-    bool "Place watchdog counter variable in SRAMX noinit section"
+config IEC60730B_TEST_WDOG_NOINIT_RELOCATE
+    def_bool IEC60730B_TEST_WDOG_NOINIT_REGION != ""
     depends on IEC60730B_TEST_WDOG
     select CODE_DATA_RELOCATION
-    default y if SOC_SERIES_LPC55XXX
-    help
-      On SoCs whose zephyr,sram bank is cleared on every reset, 
-      __noinit variables do not survive a watchdog-triggered reset.
-      This defeats the watchdog test's cross-reset counter persistence.
-      When enabled, this file's noinit data is relocated to the SRAMX memory
-      region - a separate on-chip SRAM bank that is retained across resets.
-      Requires the board devicetree to expose a "SRAMX" zephyr,memory-region.
 

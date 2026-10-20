@@ -10,12 +10,17 @@
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/drivers/watchdog.h>
 #include <zephyr/drivers/counter.h>
+#include <string.h>
 
 #include <zephyr/logging/log.h>
 #include <zephyr/logging/log_ctrl.h>
 LOG_MODULE_REGISTER(test_wdog, CONFIG_IEC60730B_TEST_WDOG_LOG_LEVEL);
 
 #ifdef CONFIG_IEC60730B_TEST_WDOG
+
+/* True if dev is an okay instance of the given DT compatible */
+#define DEV_NAME_IS_NODE(node, dev) || (strcmp((dev)->name, DEVICE_DT_NAME(node)) == 0)
+#define DEV_HAS_COMPAT(dev, compat) (false DT_FOREACH_STATUS_OKAY_VARGS(compat, DEV_NAME_IS_NODE, dev))
 
 /* Zephyr driver configuration */
 #ifdef CONFIG_COUNTER_MCUX_CTIMER
@@ -46,6 +51,33 @@ struct mcux_gpt_config {
 	bool enable_free_run;
 	void (*irq_config_func)(void);
 };
+#endif
+#ifdef CONFIG_COUNTER_MCUX_LPTMR
+/* from zephyr/drivers/counter/counter_mcux_lptmr.c
+ * Only the leading members are mirrored, the register base is all this test
+ * needs from the driver configuration.
+ */
+#include <fsl_lptmr.h>
+struct mcux_lptmr_config_base {
+	struct counter_config_info info;
+	LPTMR_Type *base;
+};
+#endif
+
+#ifdef CONFIG_WDT_MCUX_WDOG32
+/* from zephyr/drivers/watchdog/wdt_mcux_wdog32.c
+ * Only the leading members are mirrored
+ */
+#include <fsl_wdog32.h>
+struct mcux_wdog32_config_base {
+	DEVICE_MMIO_NAMED_ROM(reg);
+};
+#define DEV_CFG(_dev)  ((const struct mcux_wdog32_config_base *)(_dev)->config)
+static inline WDOG_Type *mcux_wdog32_base(const struct device *dev)
+{
+	return (WDOG_Type *)DEVICE_MMIO_NAMED_GET(dev, reg);
+}
+#undef DEV_CFG
 #endif
 #ifdef CONFIG_WDT_MCUX_WWDT
 /* from zephyr/drivers/watchdog/wdt_mcux_wwdt.c */
@@ -144,9 +176,47 @@ int iec60730b_test_wdog(const struct device *wdog, uint32_t wdog_timeout_ms,
 			/* Reset was not caused by watchdog. Proceed to configure and start the
 			 * watchdog test. */
 		} else {
-			const char *counter_name = counter->name;
+#ifdef CONFIG_COUNTER_MCUX_LPTMR
+			if (DEV_HAS_COMPAT(counter, nxp_lptmr)) {
+#ifdef CONFIG_WDT_MCUX_WDOG32
+				WatchdogBackup.RefTimerBase =
+					(uint32_t)((const struct mcux_lptmr_config_base *)
+							   counter->config)
+						->base;
+				WatchdogBackup.WdogBase = (uint32_t)mcux_wdog32_base(wdog);
+
+				struct wdt_timeout_cfg wdog_config = {
+					.flags = WDT_FLAG_RESET_SOC,   /* Reset SoC when watchdog
+									  timer expires */
+					.window.max = wdog_timeout_ms, /* Expire watchdog after max
+									  window */
+				};
+				WatchdogBackup.counter = 0;
+
+				LOG_DBG("Setup watchdog");
+				ret = wdt_install_timeout(wdog, &wdog_config);
+				if (ret < 0) {
+					LOG_ERR("Watchdog install timeout error: %d", ret);
+					return IEC60730B_TEST_WDT_ERROR;
+				}
+				ret = wdt_setup(wdog, WDT_OPT_PAUSE_HALTED_BY_DBG);
+				if (ret < 0) {
+					LOG_ERR("Watchdog setup error: %d", ret);
+					return IEC60730B_TEST_WDT_ERROR;
+				}
+				LOG_DBG("Start counter and waiting for reset...\n");
+				/* Starts the reference counter and never returns on success */
+				if (FS_WDOG_Setup_LPTMR(&WatchdogBackup, FS_WDOG32) != FS_PASS) {
+					LOG_ERR("Watchdog refresh sequence error");
+					return IEC60730B_TEST_WDT_ERROR;
+				}
+#else /* CONFIG_WDT_MCUX_WDOG32 */
+				return IEC60730B_TEST_NOT_SUPPORTED;
+#endif
+			} else
+#endif /* CONFIG_COUNTER_MCUX_LPTMR */
 #ifdef CONFIG_COUNTER_MCUX_CTIMER
-			if (strstr(counter_name, "ctimer") != NULL) {
+			if (DEV_HAS_COMPAT(counter, nxp_lpc_ctimer)) {
 				WatchdogBackup.RefTimerBase =
 					(uint32_t)((struct mcux_lpc_ctimer_config *)counter->config)
 						->base;
@@ -182,7 +252,7 @@ int iec60730b_test_wdog(const struct device *wdog, uint32_t wdog_timeout_ms,
 			} else
 #endif /* CONFIG_COUNTER_MCUX_CTIMER */
 #ifdef CONFIG_COUNTER_MCUX_GPT
-				if (strstr(counter_name, "gpt") != NULL) {
+			if (DEV_HAS_COMPAT(counter, nxp_imx_gpt)) {
 				uint8_t gpt_refresh_index;
 
 				WatchdogBackup.RefTimerBase =

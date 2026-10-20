@@ -1,14 +1,61 @@
 /*
- * Copyright 2025 NXP
+ * Copyright 2025-2026 NXP
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/adc/mcux-lpadc.h>
+
 / {
 	aliases {
 		test-counter = &ctimer0;
+	};
+
+	zephyr,user {
+		/*
+		 * Channels tested by the safety AIO test:
+		 * 0 = VSSA (~0 V), 1 = VREFO, the ~1 V internal reference.
+		 */
+		io-channels = <&lpadc0 0>, <&lpadc0 1>;
+
+		/* Voltage expected on each channel, index-aligned with io-channels. */
+		safety-expected-mv = <0>, <1000>;
 	};
 };
 
 &ctimer0 {
 	status = "okay";
+};
+
+&lpadc0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* Overrides the SoC default <1>: that selects &vref, which CH7A below also
+	 * measures, so the channel would read full scale against itself.
+	 * <2> selects VDD_ANA (3.3 V on this board).
+	 */
+	voltage-ref = <2>;
+
+	/* Internal analog ground. */
+	channel_adc_vssa: channel@0 {
+		reg = <0>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_EXTERNAL0";
+		zephyr,vref-mv = <3300>;
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+		zephyr,input-positive = <MCUX_LPADC_CH7B>;
+	};
+
+	/* ADC0 CH7A is internally connected to VREFO. */
+	channel_adc_ref: channel@1 {
+		reg = <1>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_EXTERNAL0";
+		zephyr,vref-mv = <3300>;
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+		zephyr,input-positive = <MCUX_LPADC_CH7A>;
+	};
 };
